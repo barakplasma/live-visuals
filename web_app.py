@@ -44,12 +44,17 @@ NEGATIVE = ("photorealistic, live-action footage, worst quality, "
 STATIC = Path(__file__).parent / "static"
 
 
+_latest_lock = threading.Lock()
+
+
 def put_latest(q: queue.Queue, item):
-    try:
-        q.get_nowait()
-    except queue.Empty:
-        pass
-    q.put(item)
+    # Serialize producers (speech and HTTP) without blocking the event loop.
+    with _latest_lock:
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            pass
+        q.put_nowait(item)
 
 
 class Broadcaster:
@@ -287,8 +292,8 @@ def gen_worker(text_q, bc: Broadcaster, stop: threading.Event):
 
     prompts = PromptBuilder()
     animator = None
-    from apple_backend import enabled
-    if not enabled() and os.environ.get("ANIMATE_SCENES", "1") != "0":
+    from apple_backend import enabled, smoke_enabled
+    if not (enabled() or smoke_enabled()) and os.environ.get("ANIMATE_SCENES", "1") != "0":
         print("[gen] loading LTX for scene animation...")
         animator = SceneAnimator()
     print("[gen] loading scene renderer...")
@@ -714,7 +719,7 @@ def main():
     # die instantly, not become a zombie holding 30GB of VRAM in daemon
     # threads after the bind fails.
     import socket
-    host = os.environ.get("HOST", "127.0.0.1" if os.environ.get("LIVE_VISUALS_BACKEND") == "mlx" else "0.0.0.0")
+    host = os.environ.get("HOST", "127.0.0.1" if os.environ.get("LIVE_VISUALS_BACKEND") in ("mlx", "smoke") else "0.0.0.0")
     port = int(os.environ.get("PORT", "8765"))
     guard = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     guard.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -737,15 +742,17 @@ def main():
     # module loader is not thread-safe, and the asr/gen threads would
     # otherwise race it during startup.
     from apple_backend import enabled
-    if not enabled():
+    from apple_backend import smoke_enabled
+    if not (enabled() or smoke_enabled()):
         import transformers  # noqa: F401
         from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: F401
 
     utter_q, text_q = queue.Queue(maxsize=1), queue.Queue(maxsize=1)
     bc = Broadcaster()
     stop = threading.Event()
-    threading.Thread(target=asr_worker, args=(utter_q, text_q, bc, stop),
-                     daemon=True).start()
+    if not smoke_enabled():
+        threading.Thread(target=asr_worker, args=(utter_q, text_q, bc, stop),
+                         daemon=True).start()
     threading.Thread(target=gen_worker, args=(text_q, bc, stop),
                      daemon=True).start()
 

@@ -176,3 +176,19 @@ MLX_ASR_MODEL in the environment. Defaults favor latency (768x432, 9 steps,
 4-bit router and image weights). No Apple Silicon latency or memory numbers
 are claimed until tested on physical hardware. Video, Replicate fallback and
 automatic LLM stream interception are future work.
+
+### Model-free smoke tests
+
+Use `LIVE_VISUALS_BACKEND=smoke` for a deterministic placeholder renderer
+and no microphone transcription, model downloads or GPU requirements.
+The GitHub Actions workflow checks the server on Linux and macOS ARM64,
+and installs the actual MLX dependencies on macOS without loading models.
+A physical Metal-capable Mac is still needed to validate real generation.
+
+```bash
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -r requirements-smoke.txt
+python -m unittest discover -s tests -v
+LIVE_VISUALS_BACKEND=smoke python web_app.py
+```

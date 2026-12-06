@@ -323,7 +323,10 @@ class ZImageRenderer:
 def SceneRenderer():
     """Scene model switch: SCENE_MODEL=sdxl restores the previous
     known-good SDXL-Turbo; default is Z-Image-Turbo."""
-    from apple_backend import enabled
+    from apple_backend import enabled, smoke_enabled
+    if smoke_enabled():
+        from apple_backend import SmokeRenderer
+        return SmokeRenderer()
     if enabled():
         from apple_backend import ImageRenderer
         return ImageRenderer()

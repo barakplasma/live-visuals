@@ -10,6 +10,19 @@ def enabled():
     return os.environ.get("LIVE_VISUALS_BACKEND") == "mlx"
 
 
+def smoke_enabled():
+    return os.environ.get("LIVE_VISUALS_BACKEND") == "smoke"
+
+
+class SmokeRenderer:
+    """Deterministic CPU-only placeholder for installation and transport tests."""
+    def render_image(self, prompt):
+        from PIL import Image, ImageDraw
+        image = Image.new('RGB', (768, 432), '#17283a')
+        ImageDraw.Draw(image).text((24, 24), 'SMOKE TEST (no model)\n' + prompt[:100], fill='white')
+        return image
+
+
 class WhisperAdapter:
     def __init__(self):
         import mlx_whisper
@@ -48,8 +61,8 @@ class Router:
 class ImageRenderer:
     def __init__(self):
         from mflux.models.common.config import ModelConfig
-        from mflux.models.z_image import ZImage
-        self.model = ZImage(
+        from mflux.models.z_image import ZImageTurbo
+        self.model = ZImageTurbo(
             model_config=ModelConfig.z_image_turbo(),
             model_path=os.environ.get("MLX_IMAGE_MODEL", "filipstrand/Z-Image-Turbo-mflux-4bit"),
         )

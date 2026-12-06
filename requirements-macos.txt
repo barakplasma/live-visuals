@@ -2,7 +2,7 @@
 # Keep CUDA requirements separate.
 mlx-whisper
 mlx-lm
-mflux
+mflux==0.24.0
 aiohttp
 numpy
 pillow

@@ -127,10 +127,10 @@ class PromptBuilder:
         self.timeout = timeout
         self.local = None
         self.history = deque(maxlen=4)  # recent sentences for context
-        from apple_backend import enabled
+        from apple_backend import enabled, smoke_enabled
         self.mlx = None
-        self.base_url = None if enabled() else self._detect_server()
-        if not self.base_url and os.environ.get("PROMPT_BACKEND") != "template":
+        self.base_url = None if (enabled() or smoke_enabled()) else self._detect_server()
+        if not smoke_enabled() and not self.base_url and os.environ.get("PROMPT_BACKEND") != "template":
             self._load_local()
         mode = (f"ollama at {self.base_url}" if self.base_url
                 else f"local {LOCAL_LLM}" if self.local else "template")
@@ -191,6 +191,8 @@ class PromptBuilder:
         try:
             if self.local:
                 raw = self._chat(ROUTER_SYSTEM, user_msg, max_new_tokens=200)
+            if raw is None:
+                return {"mode": "scene", "scene": {"prompt": sentence}}
             start = raw.index("{")
             # raw_decode parses the first valid object, tolerating any
             # trailing junk (stray braces, prose) the LLM appends
