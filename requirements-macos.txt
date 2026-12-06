@@ -1,0 +1,12 @@
+# Native macOS ARM64; install with Python 3.12.
+# Keep CUDA requirements separate.
+mlx-whisper
+mlx-lm
+mflux
+aiohttp
+numpy
+pillow
+matplotlib
+av
+imageio
+imageio-ffmpeg

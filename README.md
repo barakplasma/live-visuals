@@ -135,3 +135,44 @@ MIT — see [LICENSE](LICENSE).
 
 Built by [timegravity](https://timegravity.ai). Bug reports and ideas via
 the issue tracker.
+
+## Apple Silicon (experimental)
+
+This branch adds a native MLX backend for Apple Silicon, including M3 Max.
+The original CUDA installation remains separate. The macOS mode uses
+MLX Whisper, MLX-LM and MFLUX Z-Image-Turbo; it does not load LTX video.
+The first launch downloads image/router weights, and the first utterance
+downloads Whisper weights. No paid API or Docker is required.
+
+### Pinokio
+
+Import this repository URL into Pinokio, select **Install**, then **Start**.
+Open **Fullscreen viewer** for a separate image-only browser window; click
+Fullscreen to hide browser chrome. The microphone app remains in its own tab.
+The launcher chooses an available local port and binds to loopback only.
+If testing before this branch is merged, import the macos-mlx-pinokio branch.
+
+### Manual installation
+
+```bash
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -r requirements-macos.txt
+LIVE_VISUALS_BACKEND=mlx ANIMATE_SCENES=0 python web_app.py
+```
+
+Open http://127.0.0.1:8765 for microphone input and /viewer for the display.
+To submit text from an LLM client:
+
+```bash
+curl http://127.0.0.1:8765/visualize -H 'Content-Type: application/json' \
+  -d '{"text":"A Kubernetes scheduler distributes GPU workloads across nodes."}'
+```
+
+The endpoint enqueues the latest text, not a full OpenAI-compatible proxy.
+Use the port shown by Pinokio when launched there. Tune MLX_IMAGE_WIDTH,
+MLX_IMAGE_HEIGHT, MLX_IMAGE_STEPS, MLX_IMAGE_MODEL, MLX_ROUTER_MODEL and
+MLX_ASR_MODEL in the environment. Defaults favor latency (768x432, 9 steps,
+4-bit router and image weights). No Apple Silicon latency or memory numbers
+are claimed until tested on physical hardware. Video, Replicate fallback and
+automatic LLM stream interception are future work.

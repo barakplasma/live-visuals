@@ -323,6 +323,10 @@ class ZImageRenderer:
 def SceneRenderer():
     """Scene model switch: SCENE_MODEL=sdxl restores the previous
     known-good SDXL-Turbo; default is Z-Image-Turbo."""
+    from apple_backend import enabled
+    if enabled():
+        from apple_backend import ImageRenderer
+        return ImageRenderer()
     if os.environ.get("SCENE_MODEL", "zimage").lower() == "sdxl":
         return SdxlRenderer()
     return ZImageRenderer()

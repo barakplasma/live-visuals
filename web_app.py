@@ -12,6 +12,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import re
 import queue
 import tempfile
@@ -163,15 +164,21 @@ def is_fragment(text: str) -> bool:
 def asr_worker(utter_q, text_q, bc: Broadcaster, stop: threading.Event):
     import os
 
-    from faster_whisper import WhisperModel
-    name = os.environ.get("ASR_MODEL", "large-v3")
-    try:  # GPU large-v3-turbo: much better with accented English
-        model = WhisperModel(name, device="cuda", compute_type="float16")
-        print(f"[asr] ready ({name} on gpu)")
-    except Exception as e:
-        print(f"[asr] {name} on gpu failed ({e}); using small.en on cpu")
-        model = WhisperModel("small.en", device="cpu", compute_type="int8")
-        print("[asr] ready (small.en on cpu)")
+    from apple_backend import enabled
+    if enabled():
+        from apple_backend import WhisperAdapter
+        model = WhisperAdapter()
+        print("[asr] MLX Whisper selected; weights load on first utterance")
+    else:
+        from faster_whisper import WhisperModel
+        name = os.environ.get("ASR_MODEL", "large-v3")
+        try:
+            model = WhisperModel(name, device="cuda", compute_type="float16")
+            print(f"[asr] ready ({name} on gpu)")
+        except Exception as e:
+            print(f"[asr] {name} on gpu failed ({e}); using small.en on cpu")
+            model = WhisperModel("small.en", device="cpu", compute_type="int8")
+            print("[asr] ready (small.en on cpu)")
     bc.send({"type": "ready", "stage": "asr"})
     PHANTOMS = ("see you in the next video", "thanks for watching",
                 "please subscribe", "like and subscribe")
@@ -280,10 +287,11 @@ def gen_worker(text_q, bc: Broadcaster, stop: threading.Event):
 
     prompts = PromptBuilder()
     animator = None
-    if os.environ.get("ANIMATE_SCENES", "1") != "0":
+    from apple_backend import enabled
+    if not enabled() and os.environ.get("ANIMATE_SCENES", "1") != "0":
         print("[gen] loading LTX for scene animation...")
         animator = SceneAnimator()
-    print("[gen] loading SDXL-Turbo...")
+    print("[gen] loading scene renderer...")
     scenes = SceneRenderer()
     from collections import deque
     recent_modes = deque(maxlen=3)
@@ -580,10 +588,15 @@ def gen_worker(text_q, bc: Broadcaster, stop: threading.Event):
         except Exception as e:
             print(f"[gen] {mode} render failed ({e}); scene fallback")
             mode = "scene"
-            image = scenes.render_image(prompts.scene_prompt({}, text))
-            buf = io.BytesIO()
-            image.save(buf, format="PNG")
-            png = buf.getvalue()
+            try:
+                image = scenes.render_image(prompts.scene_prompt({}, text))
+                buf = io.BytesIO()
+                image.save(buf, format="PNG")
+                png = buf.getvalue()
+            except Exception as fallback_error:
+                print(f"[gen] scene fallback failed: {fallback_error}")
+                bc.send({"type": "status", "value": "listening"})
+                continue
         dt = time.time() - t0
         print(f"[gen] {mode} in {dt:.1f}s (route {t_route:.1f}s, "
               f"{len(png)//1024}KB)")
@@ -701,12 +714,14 @@ def main():
     # die instantly, not become a zombie holding 30GB of VRAM in daemon
     # threads after the bind fails.
     import socket
+    host = os.environ.get("HOST", "127.0.0.1" if os.environ.get("LIVE_VISUALS_BACKEND") == "mlx" else "0.0.0.0")
+    port = int(os.environ.get("PORT", "8765"))
     guard = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     guard.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        guard.bind(("0.0.0.0", 8765))
+        guard.bind((host, port))
     except OSError:
-        raise SystemExit("port 8765 already in use — server already "
+        raise SystemExit(f"port {port} already in use — server already "
                          "running; refusing to double-load models")
     guard.close()
 
@@ -721,8 +736,10 @@ def main():
     # Pre-import heavy ML libs in the main thread: transformers' lazy
     # module loader is not thread-safe, and the asr/gen threads would
     # otherwise race it during startup.
-    import transformers  # noqa: F401
-    from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: F401
+    from apple_backend import enabled
+    if not enabled():
+        import transformers  # noqa: F401
+        from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: F401
 
     utter_q, text_q = queue.Queue(maxsize=1), queue.Queue(maxsize=1)
     bc = Broadcaster()
@@ -738,12 +755,38 @@ def main():
     app.router.add_post("/convert", convert)
     app.router.add_get("/ws", make_ws_handler(utter_q, bc))
 
+    async def viewer(request):
+        return web.FileResponse(STATIC / "viewer.html")
+
+    async def visualize(request):
+        # This endpoint accepts text from local scripts or LLM clients.
+        if request.headers.get("Origin") not in (None, f"http://{request.host}"):
+            raise web.HTTPForbidden()
+        if request.content_length is None or request.content_length > 65536:
+            raise web.HTTPBadRequest(text="Expected a small JSON request")
+        try:
+            data = await request.json()
+        except (ValueError, TypeError):
+            raise web.HTTPBadRequest(text="Invalid JSON")
+        text = data.get("text") if isinstance(data, dict) else None
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            raise web.HTTPBadRequest(text="text must contain 1–8000 characters")
+        text = text.strip()
+        if is_blocked(text):
+            raise web.HTTPBadRequest(text="Text rejected")
+        put_latest(text_q, {"en": text, "display": text})
+        bc.send({"type": "status", "value": "generating"})
+        return web.json_response({"queued": True}, status=202)
+
+    app.router.add_get("/viewer", viewer)
+    app.router.add_post("/visualize", visualize)
+
     async def on_startup(app):
         bc.loop = asyncio.get_running_loop()
     app.on_startup.append(on_startup)
 
-    print("open http://localhost:8765 in your Windows browser")
-    web.run_app(app, host="0.0.0.0", port=8765, print=None)
+    print(f"open http://127.0.0.1:{port} in your browser")
+    web.run_app(app, host=host, port=port, print=None)
 
 
 if __name__ == "__main__":

@@ -127,7 +127,9 @@ class PromptBuilder:
         self.timeout = timeout
         self.local = None
         self.history = deque(maxlen=4)  # recent sentences for context
-        self.base_url = self._detect_server()
+        from apple_backend import enabled
+        self.mlx = None
+        self.base_url = None if enabled() else self._detect_server()
         if not self.base_url and os.environ.get("PROMPT_BACKEND") != "template":
             self._load_local()
         mode = (f"ollama at {self.base_url}" if self.base_url
@@ -135,6 +137,12 @@ class PromptBuilder:
         print(f"[prompt] backend: {mode}")
 
     def _load_local(self):
+        from apple_backend import enabled
+        if enabled():
+            from apple_backend import Router
+            self.mlx = Router()
+            self.local = True
+            return
         try:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -228,6 +236,8 @@ class PromptBuilder:
         return sentence + STYLE_SUFFIX
 
     def _chat(self, system: str, user: str, max_new_tokens: int = 70) -> str:
+        if self.mlx is not None:
+            return self.mlx.chat(system, user, max_new_tokens)
         import torch
         tok, llm = self.local
         messages = [{"role": "system", "content": system},
@@ -248,6 +258,8 @@ class PromptBuilder:
         return tok.decode(out[0][n_in:], skip_special_tokens=True).strip()
 
     def _local(self, sentence: str) -> str:
+        if self.mlx is not None:
+            return self._chat(SYSTEM_PROMPT, sentence) + STYLE_SUFFIX
         import torch
         tok, llm = self.local
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
