@@ -127,14 +127,22 @@ class PromptBuilder:
         self.timeout = timeout
         self.local = None
         self.history = deque(maxlen=4)  # recent sentences for context
-        self.base_url = self._detect_server()
-        if not self.base_url and os.environ.get("PROMPT_BACKEND") != "template":
+        from apple_backend import enabled, smoke_enabled
+        self.mlx = None
+        self.base_url = None if (enabled() or smoke_enabled()) else self._detect_server()
+        if not smoke_enabled() and not self.base_url and os.environ.get("PROMPT_BACKEND") != "template":
             self._load_local()
         mode = (f"ollama at {self.base_url}" if self.base_url
                 else f"local {LOCAL_LLM}" if self.local else "template")
         print(f"[prompt] backend: {mode}")
 
     def _load_local(self):
+        from apple_backend import enabled
+        if enabled():
+            from apple_backend import Router
+            self.mlx = Router()
+            self.local = True
+            return
         try:
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -183,6 +191,8 @@ class PromptBuilder:
         try:
             if self.local:
                 raw = self._chat(ROUTER_SYSTEM, user_msg, max_new_tokens=200)
+            if raw is None:
+                return {"mode": "scene", "scene": {"prompt": sentence}}
             start = raw.index("{")
             # raw_decode parses the first valid object, tolerating any
             # trailing junk (stray braces, prose) the LLM appends
@@ -228,6 +238,8 @@ class PromptBuilder:
         return sentence + STYLE_SUFFIX
 
     def _chat(self, system: str, user: str, max_new_tokens: int = 70) -> str:
+        if self.mlx is not None:
+            return self.mlx.chat(system, user, max_new_tokens)
         import torch
         tok, llm = self.local
         messages = [{"role": "system", "content": system},
@@ -248,6 +260,8 @@ class PromptBuilder:
         return tok.decode(out[0][n_in:], skip_special_tokens=True).strip()
 
     def _local(self, sentence: str) -> str:
+        if self.mlx is not None:
+            return self._chat(SYSTEM_PROMPT, sentence) + STYLE_SUFFIX
         import torch
         tok, llm = self.local
         messages = [{"role": "system", "content": SYSTEM_PROMPT},

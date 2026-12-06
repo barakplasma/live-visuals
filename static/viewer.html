@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Visuals — fullscreen</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080808;color:white;font:16px system-ui,sans-serif}
+#stage{position:fixed;inset:0;overflow:hidden} .frame{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .45s ease}
+.frame.show{opacity:1}#caption{position:fixed;bottom:4%;left:8%;right:8%;text-align:center;text-shadow:0 2px 8px black;white-space:pre-wrap}
+#controls{position:fixed;top:12px;right:12px;display:flex;gap:8px;opacity:.25}#controls:hover,#controls:focus-within{opacity:1}
+button,a{background:#242424;color:white;padding:10px;border:1px solid #666;border-radius:8px;text-decoration:none;cursor:pointer}
+#status{position:fixed;top:12px;left:12px;color:#aaa}
+</style></head><body>
+<div id="stage"></div><div id="caption"></div><div id="status">Connecting…</div>
+<div id="controls"><a href="/" target="_blank">Microphone</a><button id="full">Fullscreen</button><button id="subs">Subtitles</button></div>
+<script>
+const stage=document.querySelector('#stage'), caption=document.querySelector('#caption'), status=document.querySelector('#status');
+let sequence=0;
+document.querySelector('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+document.querySelector('#subs').onclick=()=>caption.hidden=!caption.hidden;
+function connect(){
+  const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');
+  ws.onopen=()=>status.textContent='Waiting for speech or text…';
+  ws.onclose=()=>{status.textContent='Disconnected — reconnecting';setTimeout(connect,1500)};
+  ws.onmessage=event=>{
+    const m=JSON.parse(event.data);
+    if(m.type==='status')status.textContent=m.value==='generating'?'Generating…':'';
+    if(m.type!=='visual')return;
+    const id=++sequence, frame=document.createElement(m.fmt==='mp4'?'video':'img');
+    frame.className='frame';
+    const reveal=()=>{
+      if(id!==sequence){frame.remove();return}
+      const old=[...stage.children].filter(x=>x!==frame);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>frame.classList.add('show')));
+      old.forEach(x=>{x.classList.remove('show');setTimeout(()=>x.remove(),500)});
+      caption.textContent=m.subtitle||'';status.textContent='';
+    };
+    if(m.fmt==='mp4'){frame.muted=true;frame.loop=true;frame.autoplay=true;frame.playsInline=true;frame.onloadeddata=reveal}
+    else frame.onload=reveal;
+    frame.onerror=()=>frame.remove();
+    stage.append(frame);
+    frame.src='data:'+(m.fmt==='mp4'?'video/mp4':'image/png')+';base64,'+m.b64;
+  };
+}
+connect();
+</script></body></html>

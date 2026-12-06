@@ -18,3 +18,6 @@ server.log
 .DS_Store
 Thumbs.db
 *:Zone.Identifier
+
+# Pinokio virtual environment
+/env/
